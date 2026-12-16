@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { PANEL_W, PANEL_H, drawScreen } from './panel.js';
-import { buildScene, buildLight } from './scenes.js';
+import { buildScene, buildGuide } from './scenes.js';
 
 const errText = (e) => String((e && e.message) || e);
 
@@ -15,12 +15,14 @@ function makeCanvas(w, h) {
   return c;
 }
 
-// Where the panel sits. During breathing and bilateral sets it drops below the light.
+// Where the speech bubble sits. During breathing and bilateral sets it drops out of the
+// guide's way. The guide rests at the bubble's top left corner, at the tip of its tail.
 const POSE = {
   normal: { y: 1.15, z: -1.6, rx: 0, s: 1 },
   low: { y: 0.64, z: -1.4, rx: -0.4, s: 0.8 },
 };
-const LIGHT_DISTANCE = 2; // metres
+const GUIDE_REST = { x: -0.86, y: 1.66, z: -1.58, size: 0.3 };
+const LIGHT_DISTANCE = 2; // metres: how far away the guide is while it is the moving light
 
 /**
  * handlers: onInput(kind, value), onFrame(dtMs), onVisibility(state), onEnd(), onProblem(text)
@@ -29,7 +31,7 @@ const LIGHT_DISTANCE = 2; // metres
  */
 export function createXrView(handlers) {
   let renderer = null;
-  let scene, camera, rig, world, veil, veilMat, panel, panelTex, panelCtx, light;
+  let scene, camera, rig, world, veil, veilMat, panel, panelTex, panelCtx, guide;
   const gripMarkers = [];
   const scenes = {};
   let active = null;
@@ -47,6 +49,9 @@ export function createXrView(handlers) {
   let poseTarget = POSE.normal;
   let eyeY = 1.2;
   let lightWasOn = false;
+  let lead = 0; // 0 = the guide rests by the bubble, 1 = it is the breathing or bilateral light
+  const guidePos = new THREE.Vector3(GUIDE_REST.x, GUIDE_REST.y, GUIDE_REST.z);
+  let lightSize = GUIDE_REST.size;
   let visual = { kind: 'none' };
   let sceneOpts = {};
   const camPos = new THREE.Vector3();
@@ -67,8 +72,6 @@ export function createXrView(handlers) {
     world = new THREE.Group();
     rig.add(world);
 
-    light = buildLight();
-    world.add(light);
 
     // The veil fades the whole scene to the real room. It is drawn after the scene and
     // multiplies both colour and alpha by the scene's opacity, so at 0 only passthrough
@@ -100,6 +103,10 @@ export function createXrView(handlers) {
     panel = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4 * PANEL_H / PANEL_W), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true, depthTest: false, depthWrite: false }));
     panel.renderOrder = 950;
     rig.add(panel);
+
+    // The guide is drawn after the veil, so it stays with the user in the real room too.
+    guide = buildGuide();
+    rig.add(guide.group);
     applyPose();
 
     for (let i = 0; i < 2; i++) {
@@ -161,24 +168,43 @@ export function createXrView(handlers) {
     visual = v || { kind: 'none' };
   }
 
-  function updateLight() {
+  /**
+   * The guide glides between its resting place and the spot where it is the light. While
+   * it is the light its position comes straight from the session clock, so the movement is
+   * exact; the glide only covers getting there and back.
+   */
+  function updateGuide(dt, nowWall) {
     const on = visual.kind !== 'none' && visual.alpha > 0.002 && opacity > 0.001;
     if (on && !lightWasOn) {
-      // eye level, measured once when the light appears, so it does not follow the head
+      // eye level, measured once when the guide takes its place, so it does not follow the head
       eyeY = Math.min(1.5, Math.max(0.9, (camPos.y - rig.position.y) || 1.2));
     }
     lightWasOn = on;
-    light.visible = on;
-    if (!on) return;
-    light.material.opacity = Math.min(1, visual.alpha);
-    if (visual.kind === 'sweep') {
-      const a = (visual.x * visual.deg * Math.PI) / 180;
-      light.position.set(LIGHT_DISTANCE * Math.sin(a), eyeY, -LIGHT_DISTANCE * Math.cos(a));
-      light.scale.setScalar(0.5);
-    } else {
-      light.position.set(0, eyeY, -LIGHT_DISTANCE);
-      light.scale.setScalar(0.3 + 0.6 * visual.level);
+    if (on) {
+      // where the light is right now, straight from the session clock
+      if (visual.kind === 'sweep') {
+        const a = (visual.x * visual.deg * Math.PI) / 180;
+        guidePos.set(LIGHT_DISTANCE * Math.sin(a), eyeY, -LIGHT_DISTANCE * Math.cos(a));
+        lightSize = 0.5;
+      } else {
+        guidePos.set(0, eyeY, -LIGHT_DISTANCE);
+        lightSize = 0.3 + 0.6 * visual.level;
+      }
     }
+    // Getting there takes 0.9 s and coming home 0.6 s; in between, the position is exact.
+    const step = dt > 0 ? dt / (on ? 900 : 600) : 1;
+    lead = Math.min(1, Math.max(0, lead + (on ? step : -step)));
+    const k = lead * lead * (3 - 2 * lead);
+    const bob = Math.sin(nowWall / 1300) * 0.012 * (1 - k); // a slow drift while resting; none while it is the light
+    guide.group.position.set(
+      GUIDE_REST.x + (guidePos.x - GUIDE_REST.x) * k,
+      GUIDE_REST.y + (guidePos.y - GUIDE_REST.y) * k + bob,
+      GUIDE_REST.z + (guidePos.z - GUIDE_REST.z) * k,
+    );
+    const size = GUIDE_REST.size + (lightSize - GUIDE_REST.size) * k;
+    guide.glow.scale.setScalar(size);
+    guide.eyes.scale.setScalar(size);
+    guide.eyes.material.opacity = Math.max(0, 1 - k * 2.2); // a plain glow while it is the light
   }
 
   function stickAxis(axis, value, now, kind) {
@@ -245,7 +271,7 @@ export function createXrView(handlers) {
       }
       handlers.onFrame(dt);
       try { camPos.setFromMatrixPosition(renderer.xr.getCamera().matrixWorld); } catch (e) { /* keep the last value */ }
-      updateLight();
+      updateGuide(dt, nowWall);
       if (active && opacity > 0.001) active.update(nowWall / 1000);
       // ease the panel toward its place
       const k = Math.min(1, dt > 0 ? dt / 220 : 1);
@@ -269,7 +295,7 @@ export function createXrView(handlers) {
         const gl = renderer.getContext();
         const px = new Uint8Array(4);
         gl.readPixels(Math.floor(gl.drawingBufferWidth * 0.06), Math.floor(gl.drawingBufferHeight * 0.8), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-        window.__SHELL_TEST_PROBE({ rgba: Array.from(px), opacity, light: light.visible ? { x: light.position.x, y: light.position.y, z: light.position.z, scale: light.scale.x, alpha: light.material.opacity } : null, panel: { y: pose.y, rx: pose.rx } });
+        window.__SHELL_TEST_PROBE({ rgba: Array.from(px), opacity, guide: { x: guide.group.position.x, y: guide.group.position.y, z: guide.group.position.z, scale: guide.glow.scale.x, lead, on: lightWasOn, eyes: guide.eyes.material.opacity }, panel: { y: pose.y, rx: pose.rx } });
       } catch (e) { /* ignore */ }
     }
   }
@@ -289,6 +315,9 @@ export function createXrView(handlers) {
     opacity = 0; // check-in happens in the real-room view
     fade.active = false;
     visual = { kind: 'none' };
+    lead = 0;
+    lightWasOn = false;
+    guidePos.set(GUIDE_REST.x, GUIDE_REST.y, GUIDE_REST.z);
     pose = { ...POSE.normal };
     poseTarget = POSE.normal;
     applyOpacity();

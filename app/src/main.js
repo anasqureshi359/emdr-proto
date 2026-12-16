@@ -8,10 +8,12 @@ import { createStore } from './store.js';
 import { createXrView } from './xr.js';
 import { PANEL_W, PANEL_H, drawScreen } from './panel.js';
 import { createAudio } from './audio.js';
+import { LINE_IDS, GUIDE_NAME, SCRIPT } from './core/scripts.js';
 
-const VERSION = 'stabilization-app 0.3';
+const VERSION = 'stabilization-app 0.4';
 const LAKE_PHOTO = 'assets/lakeshore.jpg'; // optional: a licensed 360° photo replaces the painted lakeshore
-const EXERCISE_NAMES = { 'breathing': 'paced breathing', 'calm-place': 'calm place', 'grounding': 'grounding', 'bench': 'engine test' };
+// Names for the log. The first is this version's single session; the rest are from 0.3 records.
+const EXERCISE_NAMES = { 'session': 'Guided session', 'breathing': 'Session: paced breathing', 'calm-place': 'Session: calm place', 'grounding': 'Session: grounding', 'bench': 'Session: engine test' };
 const $ = (id) => document.getElementById(id);
 const errText = (e) => String((e && e.message) || e);
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -144,8 +146,13 @@ function redraw(force) {
   if (!force && t - run.lastDrawAt < 120) return;
   run.lastDrawAt = t;
   const sc = run.machine.screen(clockNow());
+  // The guide speaks each line once, when it comes up. A line with no recording is text only.
+  if (sc.voice !== run.lastVoice && !sc.paused) {
+    run.lastVoice = sc.voice;
+    if ((run.speed || 1) === 1 && audio.speak(sc.voice)) run.spoken += 1; else audio.stopVoice();
+  }
   const corner = run.mode === 'preview' ? 'preview' : (run.fps.value ? Math.round(run.fps.value / 5) * 5 + ' fps' : '');
-  const key = JSON.stringify([sc.state, sc.title, sc.body, sc.kind, sc.hint, sc.value, sc.selected, sc.paused, sc.canContinue, sc.locked, sc.layout, sc.progress == null ? null : Math.round(sc.progress * 30), corner]);
+  const key = JSON.stringify([sc.state, sc.title, sc.body, sc.kind, sc.hint, sc.value, sc.selected, sc.paused, sc.canContinue, sc.locked, sc.layout, sc.step, sc.stepsDone, sc.before, sc.after, sc.progress == null ? null : Math.round(sc.progress * 30), corner]);
   if (key === run.lastDrawKey) return;
   run.lastDrawKey = key;
   if (run.mode === 'xr') {
@@ -246,7 +253,7 @@ function frameRateSummary(r) {
 function withDevice(rec) {
   rec.app = VERSION;
   if (run.info) rec.device = { ...run.info, frameRate: run.fps.reported || run.info.frameRate || null };
-  rec.settings = { scene: config.scene, renderScale: config.renderScale, sceneSound: config.sceneSound, lakePhoto: !!pageEnv.lakePhoto, setsInCalmPlace: run.machine.setsInCalmPlace };
+  rec.settings = { scene: config.scene, renderScale: config.renderScale, sceneSound: config.sceneSound, lakePhoto: !!pageEnv.lakePhoto, setsInCalmPlace: run.machine.setsInCalmPlace, voiceLinesRecorded: audio.voiceCount, voiceLinesSpoken: run.spoken };
   if (run.mode === 'xr') rec.frameRate = frameRateSummary(run);
   return rec;
 }
@@ -303,6 +310,8 @@ function newRun(mode, machine, extra) {
     info: null,
     fps: { dts: [], sum: 0, value: 0, since: performance.now(), faultedAt: -1e9, floor: config.frameRateFloor, off: false, frames: 0, timeMs: 0, lowest: null, reported: null },
     stallFaulted: false,
+    lastVoice: null,
+    spoken: 0,
     stim: { key: -1, nextTone: 0, nextPulse: 0, tones: 0, toneLateMax: 0, pulses: 0, frameGapMax: 0 },
     setVisual: () => {},
     pulse: null,
@@ -364,15 +373,12 @@ function previewFade(to, ms) {
 }
 
 function previewVisual(v) {
+  // In the preview the guide rests at the left end of its strip, above the bubble's tail.
   const el = $('previewLight');
-  if (!v || v.kind === 'none') { el.style.opacity = '0'; return; }
-  el.style.opacity = String(Math.min(1, v.alpha));
-  if (v.kind === 'sweep') {
-    const half = ($('previewLightRow').clientWidth || 600) / 2 - 40;
-    el.style.transform = `translateX(${(v.x * (v.deg / 30) * half).toFixed(1)}px) scale(1)`;
-  } else {
-    el.style.transform = `translateX(0px) scale(${(0.6 + 0.9 * v.level).toFixed(3)})`;
-  }
+  const half = ($('previewLightRow').clientWidth || 600) / 2 - 40;
+  if (!v || v.kind === 'none' || !(v.alpha > 0)) { el.style.transform = `translateX(${(-half).toFixed(1)}px) scale(0.7)`; return; }
+  if (v.kind === 'sweep') el.style.transform = `translateX(${(v.x * (v.deg / 30) * half).toFixed(1)}px) scale(1)`;
+  else el.style.transform = `translateX(0px) scale(${(0.6 + 0.9 * v.level).toFixed(3)})`;
 }
 
 function startPreview() {
@@ -414,7 +420,7 @@ function startPreview() {
 
 const fmtTime = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const fmtClock = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const routeText = (r) => (r.route === 'full' && r.exercise ? 'Session: ' + (EXERCISE_NAMES[r.exercise] || r.exercise) : (ROUTES[r.route] || r.route || 'no route'));
+const routeText = (r) => (r.route === 'full' && r.exercise ? (EXERCISE_NAMES[r.exercise] || r.exercise) : (ROUTES[r.route] || r.route || 'no route'));
 const ROUTES = { 'full': 'Full session, ended before an exercise', 'grounding-only': 'Grounding only', 'crisis-card': 'Crisis card', 'not-today': 'Not today', 'ended-in-check-in': 'Left during check-in' };
 const TRIGGERS = { 'grounding-button': 'grounding button', 'upsetting': 'something upsetting', 'worse-twice': 'worse twice', 'closing-distress': 'high closing distress', 'body-check': 'body check', 'crisis': 'crisis card', 'headset-off': 'headset off' };
 const trig = (t) => TRIGGERS[t] || String(t).replace('fault:', 'fault: ');
@@ -479,7 +485,7 @@ function renderStatus(e) {
   else if (e.canStart) note = 'You can start a session.';
   $('envNote').textContent = note;
   const parts = [`Profile: ${e.profile === 'testing' ? 'testing (no daily limit)' : 'final limits'}`, `Session length: ${config.sessionMinutes} minutes`];
-  parts.push(e.setsLocked ? `Bilateral sets: locked (${e.lockReason})` : (config.sets.enabled ? 'Bilateral sets: on in calm place' : 'Bilateral sets: locked in calm place until the therapist walkthrough'));
+  parts.push(e.setsLocked ? `Bilateral sets: locked (${e.lockReason}); the session uses the cue word instead` : (config.sets.enabled ? `Bilateral sets: ${config.sets.perSession} sets of ${config.sets.passes} passes` : 'Bilateral sets: switched off'));
   parts.push(store && store.persistent ? 'Log: saved on this device' : 'Log: not saved (this browser refused storage)');
   $('statusLine').textContent = parts.join(' · ');
 }
@@ -535,8 +541,9 @@ function renderSettings(e) {
   $('setSound').checked = config.sceneSound;
   $('lakeNote').textContent = config.scene === 'lake' ? (pageEnv.lakePhoto ? 'Lakeshore: using the 360° photo in assets/lakeshore.jpg.' : 'Lakeshore: painted stand-in. Add a licensed 360° photo as assets/lakeshore.jpg to replace it.') : '';
   $('setsNote').textContent = e.setsLocked
-    ? `Bilateral sets and the engine test are locked: ${e.lockReason}.`
-    : `Bilateral sets: ${config.sets.speed} passes a second, ${config.sets.passes} passes, up to ${config.sets.perSession} sets, light and tone. ${config.sets.enabled ? 'On in calm place.' : 'Locked in calm place; the engine test is available while testing.'}`;
+    ? `Bilateral sets are locked: ${e.lockReason}. The session uses the cue word instead.`
+    : `Bilateral sets: ${config.sets.speed} passes a second, ${config.sets.passes} passes, ${config.sets.perSession} sets, light and tone.`;
+  $('voiceNote').textContent = `${GUIDE_NAME}'s voice: ${pageEnv.voices} of ${LINE_IDS.length} lines recorded. Lines without a recording are shown as text only.`;
 }
 
 async function saveSettings() {
@@ -599,7 +606,7 @@ function csv() {
 
 /* ------------------------------------------------------------------ boot */
 
-const pageEnv = { checked: false, immersiveAr: false, note: '', lakePhoto: false };
+const pageEnv = { checked: false, immersiveAr: false, note: '', lakePhoto: false, voices: 0 };
 
 async function checkEnv() {
   let framed = false;
@@ -616,6 +623,8 @@ async function checkEnv() {
     const res = await Promise.race([fetch(LAKE_PHOTO, { method: 'HEAD' }), new Promise((r) => setTimeout(() => r(null), 3000))]);
     pageEnv.lakePhoto = !!(res && res.ok && /image/.test(res.headers.get('content-type') || ''));
   } catch (e) { pageEnv.lakePhoto = false; }
+  // The guide's recordings load in the background; the page does not wait for them.
+  audio.loadVoices('assets/voice/', LINE_IDS).then((n) => { pageEnv.voices = n; renderAll(); }).catch(() => {});
 }
 
 function wire() {
@@ -674,6 +683,8 @@ function wire() {
   });
 
   $('versionText').textContent = VERSION;
+  $('crisisLines').textContent = `${SCRIPT.crisis.lifeline}. ${SCRIPT.crisis.emergency}.`;
+  previewVisual(null);
   for (const id of ['setScene', 'setScale', 'setSound']) $(id).addEventListener('change', saveSettings);
   $('setCue').addEventListener('change', saveSettings);
   $('setCue').addEventListener('input', () => { $('setNote').textContent = ''; });
@@ -738,11 +749,6 @@ async function boot() {
     config: () => config,
     audio: () => ({ running: audio.running, ambient: audio.ambient, latencyMs: audio.latencyMs() }),
   };
-  // Emulator tests may switch sets on inside calm place for one page load. Nothing is stored,
-  // and the page says so for as long as it is in force.
-  if (window.__SHELL_TEST_SETS_ON) {
-    window.__shell.setsOn = () => { config = normalizeConfig({ ...settings, sets: { enabled: true } }); problem('bilateral sets switched on in calm place by a test hook'); renderAll(); };
-  }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

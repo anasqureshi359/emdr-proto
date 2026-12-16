@@ -48,7 +48,7 @@
   #previewScene.lake { background: linear-gradient(#0e1730 0%, #27365f 22%, #5c5482 36%, #b5806f 45%, #f0bd8c 50%, #3a3a52 51%, #1a2238 62%, #0a0f1c 100%); }
   #previewScene.room { background: linear-gradient(#cbbfae 0%, #d8ccbb 12%, #d8ccbb 62%, #a47a54 63%, #7a5a3e 100%); }
   #previewLightRow { position: relative; height: 84px; margin-bottom: 8px; }
-  #previewLight { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; opacity: 0;
+  #previewLight { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; opacity: 1; transition: transform 0.25s ease-out;
     background: radial-gradient(circle, rgba(255,236,196,1) 0%, rgba(255,214,150,0.95) 22%, rgba(255,186,110,0.38) 50%, rgba(255,170,90,0) 100%); }
   #previewPanel { position: relative; display: block; width: 100%; height: auto; border-radius: 6px; }
   .field { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
@@ -63,7 +63,7 @@
 <body>
 <main>
   <h1>Stabilization practice</h1>
-  <p class="sub">Build steps 4 and 5: two scenes, paced breathing, grounding, calm place, and the bilateral engine with its lock on. A prototype for testing, not a treatment.</p>
+  <p class="sub">One guided session of about 8 minutes: check-in, paced breathing, calm place, bilateral sets and closure, led by a guide. A prototype for testing, not a treatment.</p>
 
   <div id="problems" hidden></div>
   <div id="banner" hidden></div>
@@ -111,6 +111,7 @@
     <p id="setNote" class="note"></p>
     <p id="lakeNote" class="note"></p>
     <p id="setsNote" class="note"></p>
+    <p id="voiceNote" class="note"></p>
   </section>
 
   <section id="previewWrap" hidden>
@@ -159,15 +160,20 @@
   <section>
     <h2>In this build</h2>
     <ul>
-      <li>After check-in you choose one exercise: paced breathing, calm place, or grounding in your real room.</li>
-      <li>Calm place uses your cue word only. Bilateral sets inside it stay locked until the therapist's walkthrough.</li>
-      <li>Engine test: up to three slow sets of light and tone on their own, to check timing and comfort. Testing profile only.</li>
+      <li>A guide called Lumi leads one session from start to finish. Its lines appear in a speech bubble, and it is the light you breathe with and follow.</li>
+      <li>Check-in is two ratings: how distressed and how calm you feel right now. The same two are asked at the end and shown as before and after.</li>
+      <li>Three bilateral sets of 12 slow passes, light and tone, with a short question after each.</li>
       <li>B or Y at any time: light and sound stop, the scene fades to your real room, and the grounding steps start.</li>
       <li>Flagged sessions ask whether the stop was real or a test. A real one pauses the app for 4 hours.</li>
-      <li>The crisis card shows sample therapist details. The 988 and 911 lines are real.</li>
       <li>The lakeshore surroundings are painted as a stand-in until a licensed 360° photo is added.</li>
     </ul>
     <p class="note">Wording on every screen is a draft until the therapist approves the scripts.</p>
+  </section>
+
+  <section>
+    <h2>If you are in crisis</h2>
+    <p id="crisisLines"></p>
+    <p class="note">The app no longer asks about this before a session. These lines are always here.</p>
   </section>
 
   <footer><span id="versionText"></span> · the log stays in this browser until you download it</footer>

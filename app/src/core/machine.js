@@ -1,4 +1,4 @@
-// The session state machine. Pure logic: no headset, no page, no timers of its own.
+// The session state machine: one guided session from welcome to closure. Pure logic: no headset, no page, no timers of its own.
 // Time comes in with every event, so the same code runs in the app and in the tests.
 //
 // Events in:  primary (trigger), secondary (grip), move, grounding (B or Y),
@@ -12,15 +12,10 @@ import { normalizeConfig, effectiveSet, HARD } from './config.js';
 import { SCRIPT } from './scripts.js';
 
 export const S = Object.freeze({
-  CHECK_CRISIS: 'checkin.crisis',
-  CHECK_DISTRESS: 'checkin.distress',
-  CHECK_UNREAL: 'checkin.unreal',
-  CHECK_UNWELL: 'checkin.unwell',
-  CRISIS: 'crisis-card',
-  NOT_TODAY: 'not-today',
-  MENU: 'menu',
+  WELCOME: 'welcome',
+  START_DISTRESS: 'start.distress',
+  START_CALM: 'start.calm',
   SCENE_IN: 'scene-in',
-  BASE_CALM: 'baseline.calm',
   BREATHE: 'breathing.active',
   CP_INVITE: 'calm.invite',
   CP_SENSE: 'calm.sense',
@@ -31,12 +26,12 @@ export const S = Object.freeze({
   ROUND_CHECK: 'round.check',
   CP_ANNOY: 'calm.annoyance',
   CP_END: 'calm.end',
-  BENCH_INTRO: 'bench.intro',
   TO_ROOM: 'to-room',
   GROUND: 'grounding.step',
   REORIENT: 'closure.reorient',
   CLOSE_DISTRESS: 'closure.distress',
   CLOSE_CALM: 'closure.calm',
+  RESULT: 'closure.result',
   CONTACT: 'closure.contact',
   BODY: 'closure.body',
   ADVICE: 'closure.advice',
@@ -45,25 +40,33 @@ export const S = Object.freeze({
   ENDED: 'ended',
 });
 
-/** States between check-in and closure: the exercise choice, the scene and the exercises. */
+/** States between check-in and closure: the scene and everything done in it. */
 export const EXERCISE_STATES = new Set([
-  S.MENU, S.SCENE_IN, S.BASE_CALM, S.BREATHE, S.CP_INVITE, S.CP_SENSE, S.CP_CUE, S.ROUND,
-  S.SET, S.SET_REST, S.ROUND_CHECK, S.CP_ANNOY, S.CP_END, S.BENCH_INTRO,
+  S.SCENE_IN, S.BREATHE, S.CP_INVITE, S.CP_SENSE, S.CP_CUE, S.ROUND,
+  S.SET, S.SET_REST, S.ROUND_CHECK, S.CP_ANNOY, S.CP_END,
 ]);
 /** The only state in which bilateral stimulation runs. */
 export const STIM_STATES = new Set([S.SET]);
-export const CHECKIN_STATES = new Set([S.CHECK_CRISIS, S.CHECK_DISTRESS, S.CHECK_UNREAL, S.CHECK_UNWELL]);
+/** Check-in: the welcome and the two ratings taken before anything starts. */
+export const CHECKIN_STATES = new Set([S.WELCOME, S.START_DISTRESS, S.START_CALM]);
 /** Screens with nothing left to stop: the grounding button does nothing there. */
-export const TERMINAL_SCREENS = new Set([S.CRISIS, S.NOT_TODAY, S.DONE, S.ENDED]);
-const RATING_STATES = new Set([S.CHECK_DISTRESS, S.BASE_CALM, S.CLOSE_DISTRESS, S.CLOSE_CALM]);
-const READ_STATES = new Set([S.CRISIS, S.NOT_TODAY, S.GROUND, S.REORIENT, S.CONTACT, S.ADVICE, S.DONE, S.CP_INVITE, S.CP_CUE, S.CP_ANNOY, S.CP_END, S.BENCH_INTRO]);
+export const TERMINAL_SCREENS = new Set([S.DONE, S.ENDED]);
+const RATING_STATES = new Set([S.START_DISTRESS, S.START_CALM, S.CLOSE_DISTRESS, S.CLOSE_CALM]);
+const HELD_STATES = new Set([S.START_DISTRESS, S.START_CALM]); // ratings that cannot be clicked through
+const READ_STATES = new Set([S.WELCOME, S.GROUND, S.REORIENT, S.RESULT, S.CONTACT, S.ADVICE, S.DONE, S.CP_INVITE, S.CP_CUE, S.CP_ANNOY, S.CP_END]);
 /** Exercise screens that wait for the user: they close themselves at the session cap. */
-const WAITING_STATES = new Set([S.MENU, S.BASE_CALM, S.ROUND_CHECK, S.CP_INVITE, S.CP_CUE, S.CP_ANNOY, S.CP_END, S.BENCH_INTRO]);
+const WAITING_STATES = new Set([S.ROUND_CHECK, S.CP_INVITE, S.CP_CUE, S.CP_ANNOY, S.CP_END]);
+/** Which of the five steps each state belongs to, for the lanterns on the panel. */
+const STEP_OF = {
+  [S.WELCOME]: 1, [S.START_DISTRESS]: 1, [S.START_CALM]: 1,
+  [S.SCENE_IN]: 2, [S.BREATHE]: 2,
+  [S.CP_INVITE]: 3, [S.CP_SENSE]: 3, [S.CP_CUE]: 3,
+  [S.ROUND]: 4, [S.SET]: 4, [S.SET_REST]: 4, [S.ROUND_CHECK]: 4, [S.CP_ANNOY]: 4, [S.CP_END]: 4,
+};
 
 export const GROUNDING_STEPS = SCRIPT.grounding;
 export const REORIENT_STEPS = SCRIPT.reorient;
 export const CHECK_OPTIONS = SCRIPT.check.options;
-export const EXERCISES = ['breathing', 'calm-place', 'grounding', 'bench'];
 const CHECK_KEYS = ['calmer', 'same', 'worse', 'upsetting'];
 const TRIGGER_WORDS = SCRIPT.triggers;
 const H = SCRIPT.hints;
@@ -72,7 +75,7 @@ const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
 /**
  * setsLocked: the lock from the start rules (two flagged sessions in a row, or the
- * therapist's review overdue). It closes bilateral sets everywhere, the engine test included.
+ * therapist's review overdue). While it is on, calm place uses the cue word alone.
  */
 export function createSession({ config, now, profile, setsLocked }) {
   const cfg = normalizeConfig(config);
@@ -81,14 +84,12 @@ export function createSession({ config, now, profile, setsLocked }) {
   const setCfg = effectiveSet(cfg.sets); // ceilings applied here, whatever the settings say
   const setCap = Math.min(setCfg.perSession, HARD.setsPerSessionMax);
   const setsInCalmPlace = cfg.sets.enabled === true && !locked;
-  const benchOffered = prof === 'testing' && cfg.sets.bench === true && !locked;
-  const menu = EXERCISES.filter((k) => k !== 'bench' || benchOffered);
   const cue = cfg.cueWord;
   const say = (text) => String(text).replace('{cue}', cue);
 
   const rec = {
     id: 's-' + now,
-    version: 2,
+    version: 3,
     profile: prof,
     startedAt: now,
     endedAt: null,
@@ -180,34 +181,23 @@ export function createSession({ config, now, profile, setsLocked }) {
     startClosure(t, 'session time cap');
   }
 
-  /* ---------------------------------------------------------------- exercises */
+  /* ---------------------------------------------------------------- the guided session */
 
-  function chooseExercise(t, key) {
-    rec.exercise = key;
-    note(t, 'exercise', key);
-    if (key === 'grounding') {
-      enter(S.BASE_CALM, t, { value: null }); // grounding happens in the real room: no scene loads
-    } else {
-      rec.scene = cfg.scene;
-      sceneVisible = true;
-      fx({ type: 'fade', to: 1, ms: cfg.sceneFadeInMs });
-      enter(S.SCENE_IN, t);
-    }
+  /** Check-in is done: the scene fades in and the session proper begins. */
+  function beginSession(t) {
+    rec.route = 'full';
+    rec.exercise = 'session';
+    rec.scene = cfg.scene;
+    sceneVisible = true;
+    fx({ type: 'fade', to: 1, ms: cfg.sceneFadeInMs });
+    enter(S.SCENE_IN, t);
   }
 
-  function startExercise(t) {
-    if (t >= deadline()) { timeCap(t); return; } // check-in used up the session time
-    if (rec.exercise === 'breathing') {
-      const ms = cfg.breathing.minutes * 60000;
-      rec.rounds.push({ n: 1, kind: 'breathing', startedAt: t, seconds: ms / 1000 });
-      enter(S.BREATHE, t, { ms });
-    } else if (rec.exercise === 'calm-place') {
-      enter(S.CP_INVITE, t);
-    } else if (rec.exercise === 'bench') {
-      enter(S.BENCH_INTRO, t);
-    } else {
-      startGrounding(t, 'closure');
-    }
+  function startBreathing(t) {
+    if (t >= deadline()) { timeCap(t); return; }
+    const ms = cfg.breathing.minutes * 60000;
+    rec.rounds.push({ n: 1, kind: 'breathing', startedAt: t, seconds: ms / 1000 });
+    enter(S.BREATHE, t, { ms });
   }
 
   function startCueRound(t, kind) {
@@ -225,7 +215,7 @@ export function createSession({ config, now, profile, setsLocked }) {
     const passMs = 1000 / setCfg.speed;
     const expectedMs = setCfg.passes * passMs;
     rec.setsRun += 1;
-    const n = rec.exercise === 'bench' ? rec.setsRun : mainRounds() + 1;
+    const n = mainRounds() + 1;
     rec.rounds.push({
       n,
       kind: 'set',
@@ -251,19 +241,10 @@ export function createSession({ config, now, profile, setsLocked }) {
     else enter(S.CP_END, t);
   }
 
-  /** Engine test: the next set, up to the session's cap. */
-  function nextBenchSet(t) {
-    if (!benchOffered || !setsAllowedNow()) { startClosure(t, 'exercise complete'); return; }
-    if (t >= deadline()) { timeCap(t); return; }
-    beginSet(t);
-  }
-
   function afterCheck(t) {
     const r = lastRound();
-    if (rec.exercise === 'bench') nextBenchSet(t);
-    else if (rec.exercise === 'calm-place' && r.kind === 'annoyance') enter(S.CP_END, t);
-    else if (rec.exercise === 'calm-place') nextRound(t);
-    else startClosure(t, 'exercise complete');
+    if (r.kind === 'annoyance') enter(S.CP_END, t);
+    else nextRound(t);
   }
 
   function answerRound(t, idx) {
@@ -292,15 +273,18 @@ export function createSession({ config, now, profile, setsLocked }) {
     const d = rec.closing.distress;
     const base = rec.baseline.distress;
     const high = d >= cfg.distressBlock || (typeof base === 'number' && d >= base + cfg.flagRise);
-    if (high) {
-      flag(t, 'closing-distress');
-      if (!extraGroundingDone) {
-        extraGroundingDone = true;
-        enter(S.CONTACT, t);
-        return;
-      }
+    if (high) flag(t, 'closing-distress');
+    enter(S.RESULT, t, { high });
+  }
+
+  function afterResult(t) {
+    // High closing distress: the therapist's details and one more round of grounding, once.
+    if (st.data.high && !extraGroundingDone) {
+      extraGroundingDone = true;
+      enter(S.CONTACT, t);
+    } else {
+      enter(S.BODY, t);
     }
-    enter(S.BODY, t);
   }
 
   function finishDone(t) {
@@ -319,70 +303,34 @@ export function createSession({ config, now, profile, setsLocked }) {
     }
   }
 
-  function routeAfterCheckin(t) {
-    const c = rec.checkin;
-    if (c.distress >= cfg.distressBlock || c.unreal) {
-      rec.route = 'grounding-only';
-      note(t, 'checkin-block', { distress: c.distress, unreal: !!c.unreal });
-      startGrounding(t, 'closure');
-    } else {
-      rec.route = 'full';
-      enter(S.MENU, t, { selected: null });
-    }
-  }
-
   const dwellDone = (t) => t - st.enteredAt >= cfg.minDwellMs;
-  // A check-in question takes no answer until it has been up long enough to read.
+  // A check-in rating takes no answer until it has been up long enough to read.
   // The grounding button is not an answer and is never held back.
-  const holdDone = (t) => !CHECKIN_STATES.has(st.name) || t - st.enteredAt >= cfg.checkinHoldMs;
+  const holdDone = (t) => !HELD_STATES.has(st.name) || t - st.enteredAt >= cfg.checkinHoldMs;
 
   function primary(t) {
     const d = st.data;
     if (READ_STATES.has(st.name) && !dwellDone(t)) return;
     if (!holdDone(t)) return;
     switch (st.name) {
-      case S.CHECK_CRISIS:
-        rec.checkin.crisis = true;
-        rec.route = 'crisis-card';
-        rec.stop = { trigger: 'crisis', state: st.name, at: t };
-        flag(t, 'crisis');
-        rec.endedAt = t;
-        rec.completed = true; // the crisis card is this route's proper end
-        enter(S.CRISIS, t);
-        fx({ type: 'save' });
+      case S.WELCOME:
+        enter(S.START_DISTRESS, t, { value: null });
         break;
-      case S.CHECK_DISTRESS:
+      case S.START_DISTRESS:
         if (d.value == null) return;
         rec.checkin.distress = d.value;
         rec.baseline.distress = d.value;
-        enter(S.CHECK_UNREAL, t);
+        enter(S.START_CALM, t, { value: null });
         break;
-      case S.CHECK_UNREAL:
-        rec.checkin.unreal = true;
-        enter(S.CHECK_UNWELL, t);
+      case S.START_CALM:
+        if (d.value == null) return;
+        rec.checkin.calm = d.value;
+        rec.baseline.calm = d.value;
+        beginSession(t);
         break;
-      case S.CHECK_UNWELL:
-        rec.checkin.unwell = true;
-        rec.route = 'not-today';
-        rec.endedAt = t;
-        rec.completed = true;
-        enter(S.NOT_TODAY, t);
-        fx({ type: 'save' });
-        break;
-      case S.CRISIS:
-      case S.NOT_TODAY:
       case S.DONE:
         enter(S.ENDED, t);
         fx({ type: 'end' });
-        break;
-      case S.MENU:
-        if (d.selected == null) return;
-        chooseExercise(t, menu[d.selected]);
-        break;
-      case S.BASE_CALM:
-        if (d.value == null) return;
-        rec.baseline.calm = d.value;
-        startExercise(t);
         break;
       case S.CP_INVITE:
         if (t >= deadline()) timeCap(t);
@@ -396,10 +344,7 @@ export function createSession({ config, now, profile, setsLocked }) {
         else startCueRound(t, 'annoyance');
         break;
       case S.CP_END:
-        startClosure(t, 'exercise complete');
-        break;
-      case S.BENCH_INTRO:
-        nextBenchSet(t);
+        startClosure(t, 'session complete');
         break;
       case S.ROUND_CHECK:
         if (d.selected == null) return;
@@ -424,6 +369,9 @@ export function createSession({ config, now, profile, setsLocked }) {
         rec.closing.calm = d.value;
         afterClosingRatings(t);
         break;
+      case S.RESULT:
+        afterResult(t);
+        break;
       case S.CONTACT:
         startGrounding(t, 'body');
         break;
@@ -447,18 +395,6 @@ export function createSession({ config, now, profile, setsLocked }) {
   function secondary(t) {
     if (!holdDone(t)) return;
     switch (st.name) {
-      case S.CHECK_CRISIS:
-        rec.checkin.crisis = false;
-        enter(S.CHECK_DISTRESS, t, { value: null });
-        break;
-      case S.CHECK_UNREAL:
-        rec.checkin.unreal = false;
-        enter(S.CHECK_UNWELL, t);
-        break;
-      case S.CHECK_UNWELL:
-        rec.checkin.unwell = false;
-        routeAfterCheckin(t);
-        break;
       case S.BODY:
         rec.body = { positive: false };
         afterBody(t);
@@ -477,8 +413,8 @@ export function createSession({ config, now, profile, setsLocked }) {
     const step = dir > 0 ? 1 : -1;
     if (RATING_STATES.has(st.name)) {
       d.value = d.value == null ? 5 : clamp(d.value + step, 0, 10);
-    } else if (st.name === S.ROUND_CHECK || st.name === S.MENU) {
-      const n = st.name === S.MENU ? menu.length : CHECK_OPTIONS.length;
+    } else if (st.name === S.ROUND_CHECK) {
+      const n = CHECK_OPTIONS.length;
       d.selected = d.selected == null ? (step > 0 ? 0 : n - 1) : clamp(d.selected + step, 0, n - 1);
     }
   }
@@ -543,9 +479,12 @@ export function createSession({ config, now, profile, setsLocked }) {
     }
     switch (name) {
       case S.SCENE_IN:
-        enter(S.BASE_CALM, t, { value: null });
+        startBreathing(t);
         break;
       case S.BREATHE:
+        if (t >= deadline()) timeCap(t);
+        else enter(S.CP_INVITE, t);
+        break;
       case S.ROUND:
       case S.SET:
         if (t >= deadline()) timeCap(t); // the running step finished; no new step starts
@@ -556,8 +495,7 @@ export function createSession({ config, now, profile, setsLocked }) {
         else enter(S.CP_CUE, t);
         break;
       case S.SET_REST:
-        if (rec.exercise === 'bench') nextBenchSet(t);
-        else nextRound(t);
+        nextRound(t);
         break;
       case S.TO_ROOM:
         if (st.data.next === 'ground') startGrounding(t, 'closure');
@@ -591,7 +529,7 @@ export function createSession({ config, now, profile, setsLocked }) {
       rec.checkin = {};
       rec.baseline = {};
       note(t, 'checkin-restarted', 'headset was off');
-      enter(S.CHECK_CRISIS, t);
+      enter(S.WELCOME, t);
     } else if (EXERCISE_STATES.has(st.name)) {
       if (!rec.stop) rec.stop = { trigger: 'headset-off', state: st.name, at: t };
       startClosure(t, 'headset was off');
@@ -622,7 +560,7 @@ export function createSession({ config, now, profile, setsLocked }) {
   /** The session was ended from outside (browser quit, headset session closed). */
   function abort(t, reason) {
     if (st.name === S.ENDED) return;
-    if (!rec.completed && rec.route !== 'crisis-card') {
+    if (!rec.completed) {
       rec.endedAt = t;
       rec.endedEarly = reason || 'ended from outside';
       if (!rec.route) rec.route = 'ended-in-check-in';
@@ -674,9 +612,10 @@ export function createSession({ config, now, profile, setsLocked }) {
   function screen(now) {
     const d = st.data;
     const age = Math.max(0, (paused ? paused.at : now) - st.enteredAt);
+    const step = STEP_OF[st.name] || 5;
     const base = {
       state: st.name,
-      kicker: '',
+      kicker: SCRIPT.steps[step - 1],
       title: '',
       body: [],
       kind: 'read',
@@ -689,11 +628,15 @@ export function createSession({ config, now, profile, setsLocked }) {
       sceneVisible,
       paused: !!paused,
       showGroundingHint: !TERMINAL_SCREENS.has(st.name) && st.name !== S.GROUND,
+      step, // which of the five lanterns is lit; all five on the final screen
+      steps: SCRIPT.steps.length,
+      stepsDone: st.name === S.DONE || st.name === S.ENDED ? SCRIPT.steps.length : step - 1,
+      voice: null, // the id of the line the guide speaks on this screen
     };
-    // Check-in questions: answers stay shut for the hold, with a bar that shows it running out.
-    const held = CHECKIN_STATES.has(st.name) && age < cfg.checkinHoldMs;
+    // Check-in ratings: confirming stays shut for the hold, with a bar that shows it running out.
+    const held = HELD_STATES.has(st.name) && age < cfg.checkinHoldMs;
     const hold = held ? { locked: true, canContinue: false, progress: age / cfg.checkinHoldMs } : {};
-    const yesno = (o) => ({ ...base, kind: 'yesno', hint: held ? H.hold : H.yesno, yesLabel: 'YES', noLabel: 'NO', ...hold, ...o });
+    const yesno = (o) => ({ ...base, kind: 'yesno', hint: H.yesno, yesLabel: 'YES', noLabel: 'NO', ...o });
     const rating = (o) => ({ ...base, kind: 'rating', value: d.value == null ? null : d.value, hint: d.value == null ? H.ratingEmpty : (held ? H.ratingHeld : H.rating), ...hold, ...o });
     const read = (o) => {
       const ok = age >= cfg.minDwellMs;
@@ -706,89 +649,72 @@ export function createSession({ config, now, profile, setsLocked }) {
     const cl = SCRIPT.closing;
     const roundKicker = () => {
       const r = lastRound();
-      if (rec.exercise === 'bench') return `${SCRIPT.bench.kicker} · set ${r ? r.n : 1} of ${setCap}`;
-      if (rec.exercise === 'breathing') return SCRIPT.breathing.kicker;
-      if (r && r.kind === 'annoyance') return cp.annoyance.kicker;
-      return `${cp.kicker} · round ${r ? r.n : 1} of ${cfg.rounds}`;
+      if (!r || r.kind === 'annoyance' || r.kind === 'breathing') return base.kicker;
+      return `${r.kind === 'set' ? 'Set' : 'Round'} ${r.n} of ${cfg.rounds}`;
     };
 
     switch (st.name) {
-      case S.CHECK_CRISIS:
-        return yesno({ kicker: 'Check-in · 1 of 4', title: SCRIPT.checkin.crisis });
-      case S.CHECK_DISTRESS:
-        return rating({ kicker: 'Check-in · 2 of 4', title: SCRIPT.checkin.distress, low: SCRIPT.scales.distress[0], high: SCRIPT.scales.distress[1] });
-      case S.CHECK_UNREAL:
-        return yesno({ kicker: 'Check-in · 3 of 4', title: SCRIPT.checkin.unreal });
-      case S.CHECK_UNWELL:
-        return yesno({ kicker: 'Check-in · 4 of 4', title: SCRIPT.checkin.unwell });
-      case S.CRISIS:
-        return read({
-          kind: 'card',
-          tone: 'crisis',
-          kicker: SCRIPT.crisisCard.kicker,
-          title: SCRIPT.crisisCard.title,
-          body: [contactLine(), SCRIPT.crisisCard.lifeline, SCRIPT.crisisCard.emergency],
-          hint: leave,
-        });
-      case S.NOT_TODAY: {
-        const body = [SCRIPT.notToday.body];
-        if (rec.checkin.distress >= cfg.distressBlock || rec.checkin.unreal) body.push(SCRIPT.notToday.highDistress);
-        body.push(SCRIPT.notToday.off);
-        return read({ kicker: 'Check-in', title: SCRIPT.notToday.title, body, hint: leave });
-      }
-      case S.MENU:
-        return choice(menu.map((k) => SCRIPT.menu.options[k]), { kicker: SCRIPT.menu.kicker, title: SCRIPT.menu.title });
+      case S.WELCOME:
+        return read({ title: SCRIPT.welcome.title, body: SCRIPT.welcome.body, voice: 'welcome' });
+      case S.START_DISTRESS:
+        return rating({ kicker: 'Check-in · 1 of 2', title: SCRIPT.start.distress, low: SCRIPT.scales.distress[0], high: SCRIPT.scales.distress[1], voice: 'start-distress' });
+      case S.START_CALM:
+        return rating({ kicker: 'Check-in · 2 of 2', title: SCRIPT.start.calm, low: SCRIPT.scales.calm[0], high: SCRIPT.scales.calm[1], voice: 'start-calm' });
       case S.SCENE_IN:
-        return timed(cfg.sceneFadeInMs, { kicker: SCRIPT.sceneIn.kicker, title: SCRIPT.sceneIn.title, body: [SCRIPT.sceneIn.body] });
-      case S.BASE_CALM:
-        return rating({ kicker: SCRIPT.baselineCalm.kicker, title: SCRIPT.baselineCalm.title, low: SCRIPT.scales.calm[0], high: SCRIPT.scales.calm[1] });
+        return timed(cfg.sceneFadeInMs, { title: SCRIPT.sceneIn.title, body: [SCRIPT.sceneIn.body] });
       case S.BREATHE: {
         const v = visual(paused ? paused.at : now);
-        return timed(d.ms, { layout: 'low', kicker: SCRIPT.breathing.kicker, title: v.phase === 'out' ? SCRIPT.breathing.out : SCRIPT.breathing.in, body: [SCRIPT.breathing.body] });
+        return timed(d.ms, { layout: 'low', title: v.phase === 'out' ? SCRIPT.breathing.out : SCRIPT.breathing.in, body: [SCRIPT.breathing.body], voice: 'breathing' });
       }
       case S.CP_INVITE:
-        return read({ kicker: cp.kicker, title: cp.invite.title, body: cp.invite.body });
+        return read({ title: cp.invite.title, body: cp.invite.body, voice: 'calm-invite' });
       case S.CP_SENSE:
-        return timed(cfg.calmPlace.senseSeconds * 1000, { kicker: `${cp.kicker} · ${d.i + 1} of ${cp.sense.length}`, title: cp.sense[d.i], body: [cp.senseBody] });
+        return timed(cfg.calmPlace.senseSeconds * 1000, { kicker: `${base.kicker} · ${d.i + 1} of ${cp.sense.length}`, title: cp.sense[d.i], body: [cp.senseBody], voice: 'calm-sense-' + (d.i + 1) });
       case S.CP_CUE:
-        return read({ kicker: cp.kicker, title: say(cp.cue.title), body: [cp.cue.body] });
+        return read({ title: say(cp.cue.title), body: [cp.cue.body], voice: 'calm-cue' });
       case S.ROUND:
-        if (d.kind === 'annoyance') return timed(cfg.roundSeconds * 1000, { kicker: cp.annoyance.kicker, title: say(cp.annoyanceRound.title), body: [cp.annoyanceRound.body] });
-        return timed(cfg.roundSeconds * 1000, { kicker: roundKicker(), title: say(cp.round.title), body: [cp.round.body] });
-      case S.SET: {
-        const text = rec.exercise === 'bench' ? SCRIPT.bench.set : cp.set;
-        return timed(d.leadMs + d.expectedMs, { layout: 'low', kicker: roundKicker(), title: text.title, body: text.body.map(say) });
-      }
+        if (d.kind === 'annoyance') return timed(cfg.roundSeconds * 1000, { title: say(cp.annoyanceRound.title), body: [cp.annoyanceRound.body], voice: 'annoyance-round' });
+        return timed(cfg.roundSeconds * 1000, { kicker: roundKicker(), title: say(cp.round.title), body: [cp.round.body], voice: 'round' });
+      case S.SET:
+        return timed(d.leadMs + d.expectedMs, { layout: 'low', kicker: roundKicker(), title: cp.set.title, body: cp.set.body.map(say), voice: 'set' });
       case S.SET_REST:
-        return timed(d.ms, { kicker: roundKicker(), title: SCRIPT.rest.title, body: [SCRIPT.rest.body] });
+        return timed(d.ms, { kicker: roundKicker(), title: SCRIPT.rest.title, body: [SCRIPT.rest.body], voice: 'rest' });
       case S.ROUND_CHECK:
-        return choice(CHECK_OPTIONS, { kicker: roundKicker(), title: SCRIPT.check.title });
+        return choice(CHECK_OPTIONS, { kicker: roundKicker(), title: SCRIPT.check.title, voice: 'check' });
       case S.CP_ANNOY:
-        return read({ kicker: cp.annoyance.kicker, title: cp.annoyance.title, body: cp.annoyance.body });
+        return read({ title: cp.annoyance.title, body: cp.annoyance.body, voice: 'annoyance' });
       case S.CP_END:
-        return read({ kicker: cp.kicker, title: say(cp.end.title), body: cp.end.body });
-      case S.BENCH_INTRO:
-        return read({ kicker: SCRIPT.bench.kicker, title: SCRIPT.bench.intro.title, body: SCRIPT.bench.intro.body });
+        return read({ title: say(cp.end.title), body: cp.end.body, voice: 'calm-end' });
       case S.TO_ROOM:
-        return timed(cfg.toRoomFadeMs, { kicker: SCRIPT.toRoom.kicker, title: SCRIPT.toRoom.title, body: [SCRIPT.toRoom.body] });
+        return timed(cfg.toRoomFadeMs, { title: SCRIPT.toRoom.title, body: [SCRIPT.toRoom.body], voice: 'to-room' });
       case S.GROUND:
-        return read({ kicker: `Grounding · ${d.i + 1} of ${GROUNDING_STEPS.length}`, title: GROUNDING_STEPS[d.i][0], body: [GROUNDING_STEPS[d.i][1]] });
+        return read({ kicker: `Grounding · ${d.i + 1} of ${GROUNDING_STEPS.length}`, title: GROUNDING_STEPS[d.i][0], body: [GROUNDING_STEPS[d.i][1]], voice: 'grounding-' + (d.i + 1) });
       case S.REORIENT:
-        return read({ kicker: `${cl.kicker} · ${d.i + 1} of ${REORIENT_STEPS.length}`, title: REORIENT_STEPS[d.i][0], body: [REORIENT_STEPS[d.i][1]] });
+        return read({ kicker: `${base.kicker} · ${d.i + 1} of ${REORIENT_STEPS.length}`, title: REORIENT_STEPS[d.i][0], body: [REORIENT_STEPS[d.i][1]], voice: 'reorient-' + (d.i + 1) });
       case S.CLOSE_DISTRESS:
-        return rating({ kicker: cl.kicker, title: cl.distress, low: SCRIPT.scales.distress[0], high: SCRIPT.scales.distress[1] });
+        return rating({ title: cl.distress, low: SCRIPT.scales.distress[0], high: SCRIPT.scales.distress[1], voice: 'close-distress' });
       case S.CLOSE_CALM:
-        return rating({ kicker: cl.kicker, title: cl.calm, low: SCRIPT.scales.calm[0], high: SCRIPT.scales.calm[1] });
+        return rating({ title: cl.calm, low: SCRIPT.scales.calm[0], high: SCRIPT.scales.calm[1], voice: 'close-calm' });
+      case S.RESULT: {
+        const has = typeof rec.baseline.distress === 'number' && typeof rec.baseline.calm === 'number';
+        return read({
+          kind: 'result',
+          title: cl.result.title,
+          body: [has ? cl.result.thanks : cl.result.onlyAfter],
+          before: has ? { distress: rec.baseline.distress, calm: rec.baseline.calm } : null,
+          after: { distress: rec.closing.distress, calm: rec.closing.calm },
+          voice: 'result',
+        });
+      }
       case S.CONTACT:
-        return read({ tone: 'warn', kicker: cl.kicker, title: cl.contact.title, body: [contactLine(), cl.contact.next] });
+        return read({ tone: 'warn', title: cl.contact.title, body: [contactLine(), SCRIPT.crisis.lifeline, cl.contact.next], voice: 'contact' });
       case S.BODY:
-        return yesno({ kicker: cl.kicker, title: cl.body.title, body: [cl.body.body] });
+        return yesno({ title: cl.body.title, body: [cl.body.body], voice: 'body' });
       case S.ADVICE:
-        return read({ tone: 'warn', kicker: cl.kicker, title: cl.advice.title, body: cl.advice.body });
+        return read({ tone: 'warn', title: cl.advice.title, body: cl.advice.body, voice: 'advice' });
       case S.REAL_OR_TEST: {
         const triggers = Array.from(new Set(rec.flags.map((f) => TRIGGER_WORDS[f.trigger] || f.trigger))).join(', ');
         return yesno({
-          kicker: cl.kicker,
           title: cl.realOrTest.title,
           body: [cl.realOrTest.flagged.replace('{triggers}', triggers), cl.realOrTest.pause],
           yesLabel: 'REAL',
@@ -803,14 +729,14 @@ export function createSession({ config, now, profile, setsLocked }) {
         else if (flagged) body.push(cl.done.test);
         else body.push(cl.done.clean);
         body.push(cl.done.off);
-        return read({ kicker: cl.done.kicker, title: cl.done.title, body, hint: leave });
+        return read({ title: cl.done.title, body, hint: leave, voice: 'done' });
       }
       default:
         return { ...base, kind: 'read', title: 'Session ended', canContinue: false };
     }
   }
 
-  enter(S.CHECK_CRISIS, now);
+  enter(S.WELCOME, now);
 
   return {
     dispatch,
@@ -822,7 +748,6 @@ export function createSession({ config, now, profile, setsLocked }) {
     get record() { return rec; },
     get paused() { return !!paused; },
     get sceneVisible() { return sceneVisible; },
-    get menu() { return menu.slice(); },
     get setsInCalmPlace() { return setsInCalmPlace; },
     drainEffects() { const e = effects; effects = []; return e; },
     config: cfg,

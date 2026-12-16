@@ -27,12 +27,12 @@ export const SET_RANGE = Object.freeze({
 
 export const DEFAULTS = Object.freeze({
   profile: 'testing', // 'testing' while the prototype is tested, 'final' afterwards
-  sessionMinutes: 10,
+  sessionMinutes: 15, // the guided session takes about 8 minutes; this is the cap
   closureReserveSeconds: 150, // time kept back for closure inside the session cap
-  distressBlock: 7, // check-in distress at or above this blocks the virtual scene
+  distressBlock: 7, // closing distress at or above this is flagged and shows the therapist's details
   flagRise: 2, // closing distress this far above baseline flags the session
   reviewEveryDays: 30,
-  reviewedOn: '2026-11-13',
+  reviewedOn: '2026-12-16', // the therapist's latest review of the app and scripts
   pilotStartedAt: null, // ms; the testing profile ends 14 days after this unless renewed
   testingRenewedAt: null,
   final: { sessionsPerDay: 1, gapHours: 4 },
@@ -44,10 +44,9 @@ export const DEFAULTS = Object.freeze({
   rounds: 3, // strengthening rounds in calm place
   roundSeconds: 30, // one cue-word round: about three slow breaths
   sets: {
-    enabled: false, // the lock: sets inside calm place stay off until the therapist's walkthrough
-    bench: true, // engine test, offered in the testing profile only
+    enabled: true, // unlocked by the therapist's review on December 16, 2026
     speed: 0.5,
-    passes: 6,
+    passes: 12, // raised from 6 by the therapist on December 16, 2026
     perSession: 3,
     sweepDeg: 20,
     pauseMs: 10000,
@@ -116,8 +115,7 @@ export function normalizeSets(input) {
   const channels = { light: ch.light === true, tone: ch.tone === true, pulse: ch.pulse === true };
   if (!channels.light && !channels.tone && !channels.pulse) channels.light = true; // at least one channel
   return {
-    enabled: s.enabled === true,
-    bench: s.bench !== false,
+    enabled: s.enabled !== false,
     speed: clamp(num(s.speed, d.speed), SET_RANGE.speed[0], SET_RANGE.speed[1]),
     passes: clamp(Math.round(num(s.passes, d.passes)), SET_RANGE.passes[0], SET_RANGE.passes[1]),
     perSession: clamp(Math.round(num(s.perSession, d.perSession)), SET_RANGE.perSession[0], SET_RANGE.perSession[1]),

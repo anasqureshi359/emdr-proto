@@ -484,8 +484,12 @@ export function buildScene(name, opts) {
   return name === 'lake' ? buildLake(opts) : buildRoom();
 }
 
-/** The soft warm light used for paced breathing and for bilateral sets. */
-export function buildLight() {
+/**
+ * The guide: a soft warm light with two small eyes. It rests beside the speech bubble, and
+ * it is also the light the user breathes with and follows in a bilateral set. The eyes
+ * fade out while it does that, so the moving light is a plain, steady glow.
+ */
+export function buildGuide() {
   const c = canvasOf(256, 256);
   const g = c.getContext('2d');
   const rad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
@@ -496,9 +500,21 @@ export function buildLight() {
   rad.addColorStop(1, 'rgba(255,170,90,0)');
   g.fillStyle = rad;
   g.fillRect(0, 0, 256, 256);
-  const mat = new THREE.SpriteMaterial({ map: texOf(c), transparent: true, depthWrite: false, depthTest: true });
-  const sprite = new THREE.Sprite(mat);
-  sprite.renderOrder = 50;
-  sprite.visible = false;
-  return sprite;
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: texOf(c), transparent: true, depthWrite: false, depthTest: false }));
+  glow.renderOrder = 955;
+
+  const e = canvasOf(256, 256);
+  const eg = e.getContext('2d');
+  eg.fillStyle = 'rgba(92,58,30,0.9)';
+  for (const x of [110, 146]) { eg.beginPath(); eg.ellipse(x, 122, 6.5, 9.5, 0, 0, Math.PI * 2); eg.fill(); }
+  eg.strokeStyle = 'rgba(92,58,30,0.75)';
+  eg.lineWidth = 3.5;
+  eg.lineCap = 'round';
+  eg.beginPath(); eg.arc(128, 136, 12, Math.PI * 0.2, Math.PI * 0.8); eg.stroke();
+  const eyes = new THREE.Sprite(new THREE.SpriteMaterial({ map: texOf(e), transparent: true, depthWrite: false, depthTest: false }));
+  eyes.renderOrder = 956;
+
+  const group = new THREE.Group();
+  group.add(glow, eyes);
+  return { group, glow, eyes };
 }

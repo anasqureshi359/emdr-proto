@@ -1,5 +1,6 @@
-// Sound: the alternating tone of a bilateral set, and a quiet ambient bed for each scene.
-// Everything is made here with Web Audio; no sound files are loaded.
+// Sound: the alternating tone of a bilateral set, a quiet ambient bed for each scene, and
+// the guide's recorded lines. The tone and the ambient bed are made here with Web Audio.
+// The only sound files are the voice recordings listed in assets/voice/manifest.json.
 // Nothing in this file waits on a reply from the browser.
 
 export function createAudio({ onProblem }) {
@@ -7,6 +8,9 @@ export function createAudio({ onProblem }) {
   let master = null;
   let stimGain = null;
   let ambGain = null;
+  let voiceGain = null;
+  let voiceNow = null;
+  const voices = new Map(); // line id -> decoded recording
   let ambient = null;
   let live = [];
   const report = (text) => { try { onProblem(text); } catch (e) { /* ignore */ } };
@@ -26,6 +30,9 @@ export function createAudio({ onProblem }) {
       ambGain = ctx.createGain();
       ambGain.gain.value = 0;
       ambGain.connect(master);
+      voiceGain = ctx.createGain();
+      voiceGain.gain.value = 1;
+      voiceGain.connect(master);
       return true;
     } catch (e) {
       report('audio unavailable: ' + String((e && e.message) || e));
@@ -201,13 +208,59 @@ export function createAudio({ onProblem }) {
     master.gain.linearRampToValueAtTime(hidden ? 0 : 1, t + 0.03);
   }
 
+  /**
+   * Load the guide's recordings named in the manifest. A missing or broken file is skipped:
+   * its line is then shown as text only. Never waited on by the session.
+   */
+  async function loadVoices(base, ids) {
+    let list = [];
+    try {
+      const res = await fetch(base + 'manifest.json', { cache: 'no-cache' });
+      if (res.ok) list = (await res.json()).lines || [];
+    } catch (e) { return 0; }
+    list = Array.isArray(list) ? list : [];
+    if (!list.length || !ensure()) return 0;
+    await Promise.all(list.filter((id) => ids.includes(id)).map(async (id) => {
+      try {
+        const res = await fetch(base + id + '.mp3');
+        if (!res.ok) return;
+        voices.set(id, await ctx.decodeAudioData(await res.arrayBuffer()));
+      } catch (e) { report('voice line "' + id + '" could not be loaded'); }
+    }));
+    return voices.size;
+  }
+
+  function stopVoice() {
+    if (!voiceNow) return;
+    try { voiceNow.stop(ctx.currentTime + 0.03); } catch (e) { /* already stopped */ }
+    voiceNow = null;
+  }
+
+  /** Say one line, replacing whatever was being said. Returns false when it has no recording. */
+  function speak(id) {
+    if (!ctx) return false;
+    stopVoice();
+    const buf = id ? voices.get(id) : null;
+    if (!buf || ctx.state !== 'running') return false;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(voiceGain);
+      src.start(ctx.currentTime + 0.25); // a short beat after the bubble appears
+      voiceNow = src;
+      return true;
+    } catch (e) { return false; }
+  }
+
   function allOff() {
     stimOff();
+    stopVoice();
     setAmbient(null);
   }
 
   return {
-    unlock, chime, stimOn, stimOff, setAmbient, setHidden, allOff, latencyMs,
+    unlock, chime, stimOn, stimOff, setAmbient, setHidden, allOff, latencyMs, loadVoices, speak, stopVoice,
+    get voiceCount() { return voices.size; },
     get running() { return !!ctx && ctx.state === 'running'; },
     get ambient() { return ambient ? ambient.scene : null; },
   };
