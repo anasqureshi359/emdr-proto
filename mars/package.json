@@ -1,0 +1,16 @@
+{
+  "name": "mars-prototype",
+  "private": true,
+  "type": "module",
+  "version": "0.5.0",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
+  }
+}

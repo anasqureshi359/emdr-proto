@@ -5,8 +5,43 @@ Prototype work for a WebXR app that runs in the Meta Quest browser. Each build i
 | Path | What it is |
 | --- | --- |
 | `index.html` | Landing page with links to the builds |
-| `app/` | The app: one guided session |
+| `mars/` | MARS prototype 0.5: the voice-led walk from the MARS voice script, version 20 |
+| `app/` | The earlier stabilization app (0.4): one guided session |
 | `spike/` | Headset spike (build step 2) |
+
+## MARS prototype (`mars/`)
+
+A voice-led session of about 15 to 20 minutes, built from the therapist's MARS voice script, version 20: welcome and safety questions, getting to know you, a first 1 to 10 number, sun breathing, box breathing, a walk in the woods that loops until the number comes down, a clearing with a bench and two stars that take turns, and the walk back. The guide, Lumi, speaks every line and shows it in a speech bubble.
+
+What this build is, and is not:
+
+- A test build for its developer. It is not a medical device and not for anyone in distress.
+- No body sensors. Every decision uses the 1 to 10 number alone, which the script allows. The lines that report heart rate and breathing are left out.
+- Section 8 of the script (story stars) is built and switched off by `STORY_APPROVED` in `src/core/config.js`. There is no switch for it in the app. It stays off until the EMDR specialist approves it.
+- The voice is computer-made (Kokoro v1.0, voice `af_heart`), packed into `voice/lumi.pack` with its index `voice/lumi.json`. The voice leaves out the person's name; the text shows it.
+- Spoken answers are optional and experimental. Controllers and nods always work.
+
+Layout:
+
+- `src/core/script.js`: every line by its script code, and the list of wording changes from version 20.
+- `src/core/flow.js`: the session, section by section, as the script reads.
+- `src/core/runner.js`: runs the flow against a clock; input, pause, stop, records.
+- `src/core/rules.js`, `timeline.js`, `gesture.js`, `config.js`: score rules, line timing, nod and shake, settings and limits.
+- `src/world.js`: the meadow, the forest path, the clearing, the sun and the stars, all built in code.
+- `src/view.js`, `panel.js`, `audio.js`, `speech.js`, `main.js`: the headset view and on-screen preview, the speech bubble, sound, speech input and the page.
+- `test/`: 68 automated tests. `TRACE.md` maps the script's rules to them.
+- `tools/make-voice.md`: how the voice pack is made.
+
+```
+cd mars
+npm install
+npm test         # the session logic tests
+npm run build    # writes mars/index.html
+```
+
+Version history:
+
+- 0.5: first MARS build, from voice script version 20 (December 21, 2026).
 
 ## The app (`app/`)
 

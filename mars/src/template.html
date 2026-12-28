@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MARS prototype 0.5</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1c1e21; --muted: #5d6470; --line: #d9d6cd;
+    --accent: #1f5fae; --accent-ink: #ffffff; --warn-bg: #fff3d6; --warn-line: #e2b23c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a; --card: #1d2026; --ink: #eceef1; --muted: #a2a9b4; --line: #343943;
+      --accent: #6ea8ff; --accent-ink: #0c1420; --warn-bg: #3a2f12; --warn-line: #8f6f1c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 18px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  h2 { font-size: 22px; margin: 0 0 10px; }
+  p { margin: 0 0 12px; }
+  .sub { color: var(--muted); margin-bottom: 20px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0 6px; }
+  button { font: inherit; font-weight: 600; min-height: 56px; padding: 0 22px; border-radius: 10px; border: 2px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .note { color: var(--muted); font-size: 16px; min-height: 1.2em; }
+  #banner, #problems { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 12px; padding: 14px 18px; margin-bottom: 18px; }
+  #banner p:last-child { margin-bottom: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-top: 1px solid var(--line); }
+  thead th { border-top: 0; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+  .field { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
+  .field > span { min-width: 9.5em; font-weight: 600; }
+  select, input[type="text"], input[type="number"] { font: inherit; min-height: 52px; padding: 0 14px; border-radius: 10px; border: 2px solid var(--line); background: var(--card); color: var(--ink); max-width: 100%; }
+  input.small { width: 4.6em; min-height: 44px; padding: 0 8px; }
+  #stage { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; border: 1px solid var(--line);
+    background-color: #8b949e;
+    background-image: linear-gradient(45deg, #79828c 25%, transparent 25%, transparent 75%, #79828c 75%), linear-gradient(45deg, #79828c 25%, transparent 25%, transparent 75%, #79828c 75%);
+    background-size: 48px 48px; background-position: 0 0, 24px 24px; }
+  @media (max-width: 600px) { #stage { aspect-ratio: 3 / 4; } }
+  #stageLabel { position: absolute; left: 10px; bottom: 8px; font-size: 13px; color: #1c1e21; background: rgba(255,255,255,0.7); padding: 2px 8px; border-radius: 6px; pointer-events: none; }
+  .pad button { min-height: 48px; padding: 0 16px; }
+  #nowLine { margin: 12px 0 0; padding: 12px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; min-height: 4.5em; }
+  ul { margin: 0 0 12px; padding-left: 22px; }
+  li { margin-bottom: 4px; }
+  footer { color: var(--muted); font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MARS prototype 0.5</h1>
+  <p class="sub">A guided walk with Lumi, built from the MARS voice script, version 20. Open this page in the Quest browser.</p>
+
+  <div id="banner">
+    <p><strong>A test build for its developer.</strong> It is not a medical device, it has no body sensors, and it is not for anyone in distress or crisis. The story section of the script is switched off until the EMDR specialist approves it.</p>
+  </div>
+  <div id="problems" hidden></div>
+
+  <section aria-labelledby="hSetup">
+    <h2 id="hSetup">Before you start</h2>
+    <p>Sit down somewhere you can stay seated. Hold a controller in each hand.</p>
+    <label class="field"><span>Your name</span><input type="text" id="fName" maxlength="24" autocomplete="off" placeholder="Optional"></label>
+    <label class="field"><span>Starting</span>
+      <select id="fStart">
+        <option value="alone">On my own (Lumi asks the safety questions)</option>
+        <option value="handed">A helper has checked on me already</option>
+      </select>
+    </label>
+    <label class="field"><span>Forest sound</span>
+      <select id="fSound"><option value="on">On</option><option value="off">Off</option></select>
+    </label>
+    <label class="field"><span>Spoken answers</span>
+      <select id="fSpeech"><option value="off">Off (controllers and nods)</option><option value="on">On (experimental)</option></select>
+      <button type="button" id="bSpeechTest">Test the microphone</button>
+    </label>
+    <p class="note" id="speechNote"></p>
+    <p class="note" id="voiceNote">Loading Lumi’s voice…</p>
+    <p class="note" id="xrNote"></p>
+    <div class="row">
+      <button type="button" class="primary" id="bStart" disabled>Start in the headset</button>
+      <button type="button" id="bPreview">Preview on this screen</button>
+    </div>
+    <p class="note" id="startNote"></p>
+  </section>
+
+  <section aria-labelledby="hControls">
+    <h2 id="hControls">Controls in the headset</h2>
+    <ul>
+      <li><strong>Trigger:</strong> yes, or choose the highlighted answer.</li>
+      <li><strong>Grip:</strong> no. Hold it during the walk if the woods don’t feel right.</li>
+      <li><strong>Thumbstick:</strong> move between answers, or change a number.</li>
+      <li><strong>A or X:</strong> pause. The view clears to your room at once.</li>
+      <li><strong>Hold B or Y:</strong> stop.</li>
+      <li><strong>Nod or shake your head:</strong> yes or no.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="hPreview" id="previewSection" hidden>
+    <h2 id="hPreview">Preview</h2>
+    <p class="note">Drag the picture to look around. The checkered background stands for your real room.</p>
+    <div id="stage"><span id="stageLabel">your room</span></div>
+    <div class="row pad" role="group" aria-label="Answer controls">
+      <button type="button" data-in="primary">Trigger (yes / select)</button>
+      <button type="button" data-in="secondary">Grip (no)</button>
+      <button type="button" data-in="stickX" data-v="-1" aria-label="Stick left">◀</button>
+      <button type="button" data-in="stickX" data-v="1" aria-label="Stick right">▶</button>
+      <button type="button" data-in="pause">Pause</button>
+      <button type="button" data-in="stop">Stop</button>
+      <button type="button" data-in="notWoods">Not the woods</button>
+    </div>
+    <div class="field"><span>Speed</span>
+      <select id="fSpeed"><option value="1">Real time, with voice</option><option value="6">6 times faster, no voice</option><option value="20">20 times faster, no voice</option></select>
+      <button type="button" id="bEndPreview">End the preview</button>
+    </div>
+    <div id="nowLine" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="hRecords">
+    <h2 id="hRecords">Session records</h2>
+    <p class="note">Saved on this device only. The script asks for the same 1 to 10 number the next day and one week later: enter those here.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Started</th><th>First</th><th>Last</th><th>Laps</th><th>Star sets</th><th>Minutes</th><th>Ended</th><th>Next day</th><th>One week</th></tr></thead>
+        <tbody id="recBody"><tr><td colspan="9">No sessions yet.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <button type="button" id="bJson">Download all records (JSON)</button>
+      <button type="button" id="bCsv">Download the numbers (CSV)</button>
+      <button type="button" id="bClear">Delete all records</button>
+    </div>
+    <p class="note" id="recNote"></p>
+  </section>
+
+  <section aria-labelledby="hDiff">
+    <h2 id="hDiff">Where this build differs from script version 20</h2>
+    <ul id="diffList"></ul>
+  </section>
+
+  <section aria-labelledby="hCrisis">
+    <h2 id="hCrisis">If you are in crisis</h2>
+    <p>This app cannot help in an emergency. In the United States, call or text <strong>988</strong> (Suicide &amp; Crisis Lifeline), or call <strong>911</strong> if you are in danger.</p>
+  </section>
+
+  <footer>
+    <p id="version">MARS prototype 0.5</p>
+    <p><a href="../app/">The earlier stabilization app (version 0.4)</a></p>
+  </footer>
+</main>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>
