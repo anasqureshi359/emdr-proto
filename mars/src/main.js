@@ -291,9 +291,19 @@ function csv() {
 
 const env = { xr: false, ar: false };
 
-// A test switch: ?pano=<name> shows the photo pano/<name>.jpg in place of the built forest edge.
-const panoName = (new URLSearchParams(location.search).get('pano') || '').toLowerCase();
-const panorama = /^[a-z0-9-]{1,24}$/.test(panoName) ? `pano/${panoName}.jpg` : null;
+// A test switch for photo backdrops at the forest edge. ?pano=<name> shows pano/<name>.jpg from this
+// site; ?pano=<https address> shows a picture kept on one of the image hosts listed here.
+const PANO_HOSTS = ['d2ol7oe51mr4n9.cloudfront.net', 'd8j0ntlcm91z4.cloudfront.net'];
+const panoParam = new URLSearchParams(location.search).get('pano') || '';
+let panorama = null;
+let panoLabel = '';
+if (/^[a-z0-9-]{1,24}$/i.test(panoParam)) { panorama = `pano/${panoParam.toLowerCase()}.jpg`; panoLabel = panoParam.toLowerCase(); }
+else if (panoParam) {
+  try {
+    const u = new URL(panoParam);
+    if (u.protocol === 'https:' && PANO_HOSTS.includes(u.hostname) && /\.(jpe?g|png)$/i.test(u.pathname)) { panorama = u.href; panoLabel = 'hosted picture'; }
+  } catch (e) { /* not an address: no backdrop */ }
+}
 
 async function checkHeadset() {
   const note = $('xrNote');
@@ -320,7 +330,7 @@ function wire() {
   fillForm();
   listDifferences();
   renderRecords();
-  $('version').textContent = `${VERSION} · ${Object.keys(LINES).length} script lines` + (panorama ? ` · photo backdrop test: ${panoName}` : '');
+  $('version').textContent = `${VERSION} · ${Object.keys(LINES).length} script lines` + (panorama ? ` · photo backdrop test: ${panoLabel}` : '');
   $('bStart').addEventListener('click', startHeadset);
   $('bPreview').addEventListener('click', () => startPreview());
   $('bEndPreview').addEventListener('click', () => view.end());
@@ -361,6 +371,11 @@ function wire() {
   audio.loadVoice('voice/', (k) => { $('voiceNote').textContent = `Loading Lumi’s voice… ${Math.round(k * 100)}%`; }).then((n) => {
     $('voiceNote').textContent = n ? `Lumi’s voice is ready (${n} clips, computer-made).` : 'Lumi’s voice did not load. The session still works, with the words in the bubble only.';
   });
+  if (panorama) {
+    const p = document.createElement('p');
+    p.innerHTML = '<strong>Photo backdrop test.</strong> The forest edge (welcome and breathing) shows a 360-degree photo. The walk and the clearing still use the built scene.';
+    $('banner').appendChild(p);
+  }
   checkHeadset();
 }
 
