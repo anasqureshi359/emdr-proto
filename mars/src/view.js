@@ -99,6 +99,9 @@ export function createView(handlers) {
     rig.add(worldGroup);
     world = createWorld(scene, { ...worldOpts, onArrived: () => handlers.onInput('arrived') });
     worldGroup.add(world.group);
+    if (worldOpts.panorama) {
+      new THREE.TextureLoader().load(worldOpts.panorama, (tex) => world.setPanorama(tex), undefined, () => handlers.onProblem('The photo backdrop did not load: ' + worldOpts.panorama));
+    }
 
     // The veil fades the whole place to the real room. It is drawn after the world and
     // multiplies colour and alpha by the world's opacity, so at 0 only passthrough is left.
@@ -388,6 +391,42 @@ export function createView(handlers) {
   return {
     begin, beginPreview, end, applyScene,
     setLook(yaw, pitch) { look.yaw = yaw; look.pitch = pitch; },
+    /**
+     * Six square pictures of the place from the seated eye, for making a 360-degree reference.
+     * Preview only. Order: +x, -x, +y, -y, +z, -z. The bubble, the guide and the live sun are left out.
+     */
+    captureCube(size, eyeY = 1.2) {
+      if (!preview) return null;
+      const faces = [[1, 0, 0, 0, 1, 0], [-1, 0, 0, 0, 1, 0], [0, 1, 0, 0, 0, 1], [0, -1, 0, 0, 0, -1], [0, 0, 1, 0, 1, 0], [0, 0, -1, 0, 1, 0]];
+      const keep = { fov: camera.fov, aspect: camera.aspect, w: renderer.domElement.width, h: renderer.domElement.height, pr: renderer.getPixelRatio(), panel: panel.visible, guide: guide.group.visible, veil: veil.visible };
+      renderer.setPixelRatio(1);
+      renderer.setSize(size, size, false);
+      camera.fov = 90;
+      camera.aspect = 1;
+      camera.updateProjectionMatrix();
+      panel.visible = false;
+      guide.group.visible = false;
+      veil.visible = false;
+      world.hideLive();
+      const out = [];
+      for (const [fx, fy, fz, ux, uy, uz] of faces) {
+        camera.position.set(0, eyeY, 0);
+        camera.up.set(ux, uy, uz);
+        camera.lookAt(fx, eyeY + fy, fz);
+        renderer.render(scene, camera);
+        out.push(renderer.domElement.toDataURL('image/png'));
+      }
+      camera.up.set(0, 1, 0);
+      camera.fov = keep.fov;
+      camera.aspect = keep.aspect;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(keep.pr);
+      renderer.setSize(Math.round(keep.w / keep.pr), Math.round(keep.h / keep.pr), false);
+      panel.visible = keep.panel;
+      guide.group.visible = keep.guide;
+      veil.visible = keep.veil;
+      return out;
+    },
     /** Forget head movement so far, so a nod made while listening is not taken as an answer. */
     resetGesture() { gesture.reset(); },
     get active() { return !!session || !!preview; },

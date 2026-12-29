@@ -192,7 +192,7 @@ async function startHeadset() {
   $('bPreview').disabled = true;
   newRunner();
   try {
-    const info = await view.begin(session, { renderScale: cfg.renderScale, starAzimuthDeg: cfg.starAzimuthDeg, starElevationDeg: cfg.starElevationDeg, walkSpeed: cfg.walkSpeed });
+    const info = await view.begin(session, { renderScale: cfg.renderScale, starAzimuthDeg: cfg.starAzimuthDeg, starElevationDeg: cfg.starElevationDeg, walkSpeed: cfg.walkSpeed, panorama });
     runner.record.device = { ...info, userAgent: navigator.userAgent, voiceClips: audio.clipCount };
     wallBase = performance.now();
     if (cfg.speech) speech.start();
@@ -212,7 +212,7 @@ function startPreview(opts = {}) {
   $('fSpeed').value = '1';
   newRunner();
   if (opts.config) { cfg = { ...cfg, ...opts.config }; runner = createRunner({ config: cfg, now: clock(), clipSeconds: audio.voiceLoaded ? (key) => audio.clipSeconds(key) : null, date: new Date().toISOString() }); }
-  view.beginPreview($('stage'), { starAzimuthDeg: cfg.starAzimuthDeg, starElevationDeg: cfg.starElevationDeg, walkSpeed: cfg.walkSpeed });
+  view.beginPreview($('stage'), { starAzimuthDeg: cfg.starAzimuthDeg, starElevationDeg: cfg.starElevationDeg, walkSpeed: cfg.walkSpeed, panorama });
   if (cfg.speech) speech.start();
   if (!opts.quiet) $('previewSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -291,6 +291,10 @@ function csv() {
 
 const env = { xr: false, ar: false };
 
+// A test switch: ?pano=<name> shows the photo pano/<name>.jpg in place of the built forest edge.
+const panoName = (new URLSearchParams(location.search).get('pano') || '').toLowerCase();
+const panorama = /^[a-z0-9-]{1,24}$/.test(panoName) ? `pano/${panoName}.jpg` : null;
+
 async function checkHeadset() {
   const note = $('xrNote');
   if (!navigator.xr || !navigator.xr.isSessionSupported) { note.textContent = 'This browser has no headset view. Use the preview here, or open the page in the Quest browser.'; return; }
@@ -316,7 +320,7 @@ function wire() {
   fillForm();
   listDifferences();
   renderRecords();
-  $('version').textContent = `${VERSION} · ${Object.keys(LINES).length} script lines`;
+  $('version').textContent = `${VERSION} · ${Object.keys(LINES).length} script lines` + (panorama ? ` · photo backdrop test: ${panoName}` : '');
   $('bStart').addEventListener('click', startHeadset);
   $('bPreview').addEventListener('click', () => startPreview());
   $('bEndPreview').addEventListener('click', () => view.end());

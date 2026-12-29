@@ -433,17 +433,20 @@ export function createWorld(scene3, opts = {}) {
   sunLight.position.set(-6, 9, -14);
   group.add(hemi, sunLight);
 
+  // everything that a photo backdrop replaces lives in `land`
+  const land = new THREE.Group();
+  group.add(land);
   const sky = buildSky();
-  group.add(sky.mesh);
+  land.add(sky.mesh);
   const starField = buildStarField();
-  group.add(starField);
+  land.add(starField);
 
   const groundTex = groundTexture();
   groundTex.repeat.set(52, 52);
   const GROUND_REPEAT_M = 520 / 52;
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), new THREE.MeshLambertMaterial({ map: groundTex }));
   ground.rotation.x = -Math.PI / 2;
-  group.add(ground);
+  land.add(ground);
 
   const pathTex = pathTexture();
   pathTex.repeat.set(1, 400 / 5);
@@ -452,7 +455,7 @@ export function createWorld(scene3, opts = {}) {
   path.rotation.x = -Math.PI / 2;
   path.position.y = 0.012;
   path.renderOrder = 1;
-  group.add(path);
+  land.add(path);
 
   const creekTex = creekTexture();
   creekTex.repeat.set(1, 400 / 6);
@@ -460,7 +463,7 @@ export function createWorld(scene3, opts = {}) {
   creek.rotation.x = -Math.PI / 2;
   creek.position.set(8.7, 0.014, 0);
   creek.renderOrder = 1;
-  group.add(creek);
+  land.add(creek);
 
   // the sun: a soft disc that grows and shrinks with the breath
   const sun = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -496,14 +499,34 @@ export function createWorld(scene3, opts = {}) {
   for (let i = 0; i < 6; i++) pool.push(buildPiece('forest', 101 + i * 17, TILE));
   const meadows = [buildPiece('meadow', 31, TILE), buildPiece('meadow', 47, TILE)];
   const clearingPiece = buildPiece('clearing', 71, CLEARING_LEN);
-  for (const p of [...pool, ...meadows, clearingPiece]) { p.group.visible = false; p.active = false; group.add(p.group); }
+  for (const p of [...pool, ...meadows, clearingPiece]) { p.group.visible = false; p.active = false; land.add(p.group); }
   const clip = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e6);
 
   const bigTree = buildBigTree();
   const rock = buildRock();
   bigTree.visible = false;
   rock.visible = false;
-  group.add(bigTree, rock);
+  land.add(bigTree, rock);
+
+  // A 360-degree photo that stands in for the built landscape at the forest edge (a test).
+  // The sun and the two stars are still drawn live on top of it.
+  let photo = null;
+  let photoOn = false;
+  let placeNow = 'edge';
+  function setPanorama(texture) {
+    if (photo) { land.parent.remove(photo); photo.geometry.dispose(); photo.material.dispose(); photo = null; }
+    if (!texture) return;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    const geo = new THREE.SphereGeometry(220, 64, 32);
+    geo.scale(-1, 1, 1);   // seen from inside, unmirrored
+    photo = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: texture, fog: false, depthWrite: false }));
+    photo.rotation.y = -Math.PI / 2;   // the middle of the picture is straight ahead
+    photo.renderOrder = -8;
+    photo.frustumCulled = false;
+    photo.visible = false;
+    group.add(photo);
+  }
 
   let segs = [];           // { piece, z0 } in order, nearest first; z0 is the near edge
   let nextForest = 0;
@@ -627,6 +650,7 @@ export function createWorld(scene3, opts = {}) {
 
   /** Scene changes from the session. changes: only what changed; all: the whole scene state. */
   function apply(changes, all, ms) {
+    if ('place' in changes) placeNow = changes.place;
     if ('place' in changes && changes.place === 'edge') { resetToEdge(); walking = false; }
     if ('tod' in changes) setTod(changes.tod, changes.place === 'edge' && 'place' in changes ? 1500 : null);
     if ('walk' in changes) walking = !!changes.walk;
@@ -652,6 +676,9 @@ export function createWorld(scene3, opts = {}) {
   /** dt in seconds. view: { sun (0..1 or null), stars: { L, R, set, line } }. head: { y } */
   function update(dt, view, head) {
     if (head && head.y > 0.6 && head.y < 2.1) eyeY += (head.y - eyeY) * Math.min(1, dt * 0.5);
+    photoOn = !!photo && placeNow === 'edge';
+    land.visible = !photoOn;
+    if (photo) { photo.visible = photoOn; photo.position.set(0, eyeY, 0); }
 
     // time of day
     if (todK < 1 && todFrom) {
@@ -757,9 +784,11 @@ export function createWorld(scene3, opts = {}) {
   resetToEdge();
 
   return {
-    group, apply, update,
+    group, apply, update, setPanorama,
+    /** For making a reference picture: the live sun and stars are hidden for one render. */
+    hideLive() { sun.visible = false; stars.L.visible = false; stars.R.visible = false; },
     get info() {
-      return { distance, speed, walking, clearingMode, bench: benchDistance(), tod: todName, far: cur.far, segs: segs.map((s) => [s.piece.kind, Math.round(s.z0 * 10) / 10]), stars: { L: shown.L, R: shown.R, lx: stars.L.position.x, ly: stars.L.position.y, lz: stars.L.position.z }, sun: { level: shown.sunLevel, shown: shown.sun }, path: shown.path, eyeY };
+      return { distance, speed, walking, clearingMode, bench: benchDistance(), tod: todName, far: cur.far, segs: segs.map((s) => [s.piece.kind, Math.round(s.z0 * 10) / 10]), stars: { L: shown.L, R: shown.R, lx: stars.L.position.x, ly: stars.L.position.y, lz: stars.L.position.z }, sun: { level: shown.sunLevel, shown: shown.sun }, path: shown.path, eyeY, photo: photoOn };
     },
   };
 }
