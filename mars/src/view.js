@@ -172,6 +172,12 @@ export function createView(handlers) {
       applyOpacity();
       fadeTo(1, 1800);
     }
+    if ('place' in changes && changes.place !== 'edge' && world.info.photo && opacity > 0.5 && all.visor === 'on') {
+      // leaving the photo for the built forest is a cut too, so it also happens behind a short dip
+      opacity = Math.min(opacity, 0.02);
+      applyOpacity();
+      fadeTo(1, 1800);
+    }
     world.apply(changes, all, ms);
     if ('visor' in changes) fadeTo(changes.visor === 'on' ? 1 : 0, ms === null || ms === undefined ? 2500 : ms);
   }

@@ -20,6 +20,7 @@ What this build is, and is not:
 - Section 8 of the script (story stars) is built and switched off by `STORY_APPROVED` in `src/core/config.js`. There is no switch for it in the app. It stays off until the EMDR specialist approves it.
 - The voice is computer-made (Kokoro v1.0, voice `af_heart`), packed into `voice/lumi.pack` with its index `voice/lumi.json`. The voice leaves out the person's name; the text shows it.
 - Spoken answers are optional and experimental. Controllers and nods always work.
+- The forest edge (welcome and breathing) is a 360-degree photo, `pano/forest-edge-dawn.jpg`, made with an image model from the app's own built scene (`pano/ref.jpg`) so the path, the gap for the sun and the creek sit where the session expects. The sun and the two stars are drawn live on top. `?pano=off` shows the built scene instead. The walk and the clearing are still the built scene.
 
 Layout:
 
