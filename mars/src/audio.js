@@ -49,21 +49,26 @@ export function createAudio({ onProblem }) {
       const meta = await (await fetch(base + 'lumi.json', { cache: 'no-cache' })).json();
       const res = await fetch(base + 'lumi.pack');
       if (!res.ok) throw new Error('voice file: ' + res.status);
-      const total = Number(res.headers.get('content-length')) || 0;
-      if (res.body && total) {
+      // The size the server reports can be the compressed size, so it only drives the progress
+      // figure. The real check is against the index: the pack must be exactly as long as its last clip ends.
+      const expected = Object.values(meta.clips).reduce((m, c) => Math.max(m, c[0] + c[1]), 0);
+      if (res.body && res.body.getReader) {
         const reader = res.body.getReader();
-        const buf = new Uint8Array(total);
+        const chunks = [];
         let got = 0;
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (got + value.length > buf.length) throw new Error('voice file is longer than expected');
-          buf.set(value, got);
+          chunks.push(value);
           got += value.length;
-          if (onProgress) onProgress(got / total);
+          if (onProgress) onProgress(Math.min(1, got / expected));
         }
+        const buf = new Uint8Array(got);
+        let at = 0;
+        for (const c of chunks) { buf.set(c, at); at += c.length; }
         pack = buf.buffer;
       } else pack = await res.arrayBuffer();
+      if (pack.byteLength !== expected) throw new Error(`voice file is ${pack.byteLength} bytes, expected ${expected}`);
       index = meta.clips;
       return Object.keys(index).length;
     } catch (e) {
